@@ -3,5 +3,17 @@
 version = 4
 
 [[package]]
-name = "vibe-ide"
+name = "app-main"
+version = "0.1.0"
+dependencies = [
+ "coding",
+ "render",
+]
+
+[[package]]
+name = "coding"
+version = "0.1.0"
+
+[[package]]
+name = "render"
 version = "0.1.0"

@@ -1,0 +1,12 @@
+[package]
+name = "app-main"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "vibe-ide"
+path = "src/main.rs"
+
+[dependencies]
+coding = { path = "../coding" }
+render = { path = "../render" }

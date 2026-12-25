@@ -1,6 +1,8 @@
-[package]
-name = "vibe-ide"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
+[workspace]
+resolver = "2"
+members = [
+    "crates/main",
+    "crates/render",
+    "crates/coding",
+]
+default-members = ["crates/main"]
