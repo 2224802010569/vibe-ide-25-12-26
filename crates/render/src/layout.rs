@@ -1,4 +1,4 @@
-use contracts::{LayoutState, Region, Registry};
+use ui_api::{LayoutState, Region, Registry};
 
 /// Pixel rectangle for a layout region.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -109,7 +109,7 @@ fn rect_if(x: i32, y: i32, w: i32, h: i32) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use contracts::{Align, Contribution, ItemDescriptor, ItemKind, Section, Slot};
+    use ui_api::{Align, Contribution, ItemDescriptor, ItemKind, Section, Slot};
 
     use super::*;
 
@@ -152,8 +152,9 @@ mod tests {
         .unwrap();
 
         let layout = LayoutState::default();
+        let w = layout.region_sizes.primary_sidebar_width;
         let rects = compute_rects(900, 600, &reg, &layout);
-        assert_eq!(rects.primary_sidebar, Rect { x: 0, y: 0, w: 220, h: 600 });
-        assert_eq!(rects.editor_area, Rect { x: 220, y: 0, w: 680, h: 600 });
+        assert_eq!(rects.primary_sidebar, Rect { x: 0, y: 0, w, h: 600 });
+        assert_eq!(rects.editor_area, Rect { x: w, y: 0, w: 900 - w, h: 600 });
     }
 }

@@ -5,11 +5,15 @@ pub const ACTION_RENDER_PATH_CANCELLED: &str = "render.path_cancelled";
 
 pub const ACTION_CODING_BUTTON_REGISTERED: &str = "coding.button_registered";
 pub const ACTION_CODING_LINE_SHOWN: &str = "coding.line_shown";
+pub const ACTION_CODING_PROJECT_OPEN: &str = "coding.project.open";
+pub const ACTION_CODING_PROJECT_NEW: &str = "coding.project.new";
 pub const ACTION_CODING_PROJECT_PATH_REQUESTED: &str = "coding.project.path_requested";
 pub const ACTION_CODING_PROJECT_OPENED: &str = "coding.project.opened";
 pub const ACTION_CODING_PROJECT_FAILED: &str = "coding.project.failed";
+pub const ACTION_CODING_FILE_TREE_FILE_SELECTED: &str = "coding.file_tree.file_selected";
 
 pub const MENU_FILE: &str = "file";
+pub const CONTAINER_EXPLORER: &str = "coding.explorer";
 pub const PATH_MODE_OPEN: &str = "open";
 pub const PATH_MODE_CREATE: &str = "create";
 

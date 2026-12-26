@@ -8,7 +8,8 @@ mod tests;
 
 use std::sync::Arc;
 
-use contracts::{Bus, Envelope, Registry, RegistryError};
+use contracts::{Bus, Envelope};
+use ui_api::{Registry, RegistryError};
 
 /// Registers `project` UI contributions into `Registry`.
 pub fn register_ui(registry: &mut Registry) -> Result<(), RegistryError> {

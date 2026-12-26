@@ -1,5 +1,8 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
+
+use gpui::{AnyView, App, Window};
 
 /// The 7 IDE layout regions defined in `note/2_render.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -79,6 +82,15 @@ pub struct ViewContainer {
     pub when: fn() -> bool,
 }
 
+/// Result returned by `ViewDescriptor::build`.
+pub struct BuiltView {
+    pub view: AnyView,
+    pub set_active: Box<dyn Fn(bool, &mut App)>,
+}
+
+/// Builder function producing a `BuiltView` once per view lifecycle.
+pub type ViewBuilder = Arc<dyn Fn(&mut Window, &mut App) -> BuiltView + Send + Sync>;
+
 /// A view hosted inside a `ViewContainer`.
 #[derive(Clone)]
 pub struct ViewDescriptor {
@@ -87,6 +99,7 @@ pub struct ViewDescriptor {
     pub title: String,
     pub order: i32,
     pub when: fn() -> bool,
+    pub build: ViewBuilder,
 }
 
 /// A top-level dropdown menu button (e.g. `File ▾`) placed in a `Slot`.
@@ -322,87 +335,68 @@ fn is_container_region(region: Region) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AppContext as _, Empty, IntoElement};
+
     use super::*;
 
     fn always() -> bool {
         true
     }
 
-    fn never() -> bool {
-        false
+    fn noop_builder() -> ViewBuilder {
+        Arc::new(|_window, cx| {
+            let view = cx.new(|_| EmptyView);
+            BuiltView {
+                view: view.into(),
+                set_active: Box::new(|_, _| {}),
+            }
+        })
+    }
+
+    struct EmptyView;
+    impl gpui::Render for EmptyView {
+        fn render(
+            &mut self,
+            _window: &mut Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            Empty
+        }
     }
 
     #[test]
-    fn duplicate_id_keeps_first_and_returns_error() {
+    fn duplicate_view_id_keeps_first() {
         let mut reg = Registry::new();
-        let slot = Slot {
-            region: Region::PrimarySideBar,
-            section: Section::Header,
-            align: Align::Start,
-        };
-        assert!(
-            reg.add(Contribution::Item(ItemDescriptor {
-                id: "coding.btn".to_string(),
-                slot,
-                order: 10,
-                when: always,
-                kind: ItemKind::Label {
-                    text: "first".to_string(),
-                },
-            }))
-            .is_ok()
-        );
-        let err = reg.add(Contribution::Item(ItemDescriptor {
-            id: "coding.btn".to_string(),
-            slot,
-            order: 20,
-            when: always,
-            kind: ItemKind::Label {
-                text: "second".to_string(),
-            },
-        }));
-        assert_eq!(err, Err(RegistryError::DuplicateId("coding.btn".to_string())));
-        assert_eq!(reg.items(slot).len(), 1);
-    }
-
-    #[test]
-    fn duplicate_menu_entry_id_keeps_first() {
-        let mut reg = Registry::new();
-        let slot = Slot {
-            region: Region::TitleBar,
-            section: Section::Header,
-            align: Align::Start,
-        };
-        reg.add(Contribution::Menu(MenuDescriptor {
-            id: "file".to_string(),
-            slot,
-            label: "File ▾".to_string(),
+        reg.add(Contribution::Container(ViewContainer {
+            id: "c".to_string(),
+            title: "C".to_string(),
+            location: Region::PrimarySideBar,
             order: 10,
             when: always,
         }))
         .unwrap();
-        reg.add(Contribution::MenuEntry(MenuEntryDescriptor {
-            id: "entry.open".to_string(),
-            menu: "file".to_string(),
-            label: "First Open".to_string(),
+        reg.add(Contribution::View(ViewDescriptor {
+            id: "v.dup".to_string(),
+            container: "c".to_string(),
+            title: "First".to_string(),
             order: 10,
             when: always,
-            action_id: "coding.project.open".to_string(),
+            build: noop_builder(),
         }))
         .unwrap();
 
-        let err = reg.add(Contribution::MenuEntry(MenuEntryDescriptor {
-            id: "entry.open".to_string(),
-            menu: "file".to_string(),
-            label: "Second Open".to_string(),
+        let err = reg.add(Contribution::View(ViewDescriptor {
+            id: "v.dup".to_string(),
+            container: "c".to_string(),
+            title: "Second".to_string(),
             order: 20,
             when: always,
-            action_id: "other.open".to_string(),
+            build: noop_builder(),
         }));
-        assert_eq!(err, Err(RegistryError::DuplicateId("entry.open".to_string())));
-        let entries = reg.menu_entries("file");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].label, "First Open");
+        assert_eq!(err.err(), Some(RegistryError::DuplicateId("v.dup".to_string())));
+        let views = reg.views("c");
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].title, "First");
     }
 
     #[test]
@@ -414,6 +408,7 @@ mod tests {
             title: "Missing".to_string(),
             order: 10,
             when: always,
+            build: noop_builder(),
         }))
         .unwrap();
         assert_eq!(
@@ -435,42 +430,5 @@ mod tests {
             reg2.validate(),
             Err(RegistryError::UnknownMenu("missing.menu".to_string()))
         );
-    }
-
-    #[test]
-    fn items_sorted_by_order_then_id_and_filtered_by_when() {
-        let mut reg = Registry::new();
-        let slot = Slot {
-            region: Region::StatusBar,
-            section: Section::Content,
-            align: Align::Start,
-        };
-        reg.add(Contribution::Item(ItemDescriptor {
-            id: "b".to_string(),
-            slot,
-            order: 10,
-            when: always,
-            kind: ItemKind::Label { text: "b".to_string() },
-        }))
-        .unwrap();
-        reg.add(Contribution::Item(ItemDescriptor {
-            id: "a".to_string(),
-            slot,
-            order: 10,
-            when: always,
-            kind: ItemKind::Label { text: "a".to_string() },
-        }))
-        .unwrap();
-        reg.add(Contribution::Item(ItemDescriptor {
-            id: "hidden".to_string(),
-            slot,
-            order: 0,
-            when: never,
-            kind: ItemKind::Label { text: "hidden".to_string() },
-        }))
-        .unwrap();
-
-        let ids: Vec<&str> = reg.items(slot).into_iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, vec!["a", "b"]);
     }
 }

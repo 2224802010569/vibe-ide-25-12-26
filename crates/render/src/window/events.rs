@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use contracts::{
     ACTION_CODING_LINE_SHOWN, ACTION_CODING_PROJECT_PATH_REQUESTED, ACTION_RENDER_BUTTON_CLICKED,
-    ACTION_RENDER_PATH_CANCELLED, ACTION_RENDER_PATH_PICKED, Bus, Envelope, LayoutState, Registry,
+    ACTION_RENDER_PATH_CANCELLED, ACTION_RENDER_PATH_PICKED, Bus, Envelope,
 };
+use ui_api::{LayoutState, Registry};
 
 use super::contract::{Command, Event, SOURCE, UC_ID};
 use super::service::WindowService;

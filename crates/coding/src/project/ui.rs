@@ -5,9 +5,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use contracts::{
     ACTION_CODING_PROJECT_FAILED, ACTION_CODING_PROJECT_OPENED,
     ACTION_CODING_PROJECT_PATH_REQUESTED, ACTION_RENDER_BUTTON_CLICKED,
-    ACTION_RENDER_PATH_CANCELLED, ACTION_RENDER_PATH_PICKED, Align, Contribution, Envelope,
-    MENU_FILE, MenuDescriptor, MenuEntryDescriptor, PATH_MODE_CREATE, PATH_MODE_OPEN, Region,
-    Registry, RegistryError, Section, Slot,
+    ACTION_RENDER_PATH_CANCELLED, ACTION_RENDER_PATH_PICKED, Envelope, MENU_FILE,
+    PATH_MODE_CREATE, PATH_MODE_OPEN,
+};
+use ui_api::{
+    Align, Contribution, MenuDescriptor, MenuEntryDescriptor, Region, Registry, RegistryError,
+    Section, Slot,
 };
 
 use super::contract::{

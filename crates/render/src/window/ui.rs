@@ -1,16 +1,19 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use async_channel::Receiver;
-use contracts::{
-    Bus, ItemDescriptor, ItemKind, LayoutState, MenuDescriptor, MenuEntryDescriptor,
-    PATH_MODE_CREATE, PATH_MODE_OPEN, Region, Registry, ViewContainer,
-};
+use contracts::{Bus, PATH_MODE_CREATE, PATH_MODE_OPEN};
 use gpui::{
     App, Bounds, Context, Div, FocusHandle, KeyDownEvent, MouseButton, PathPromptOptions,
     SharedString, Window, WindowBounds, WindowOptions, deferred, div, prelude::*, px, rgb, size,
 };
+use gpui_component::Root;
 use gpui_platform::application;
+use ui_api::{
+    BuiltView, ItemDescriptor, ItemKind, LayoutState, MenuDescriptor, MenuEntryDescriptor, Region,
+    Registry, ViewContainer,
+};
 
 use super::contract::Command;
 use super::events::{dispatch_command, publish_path_result};
@@ -24,6 +27,7 @@ pub struct Workspace {
     service: Arc<Mutex<WindowService>>,
     bus: Arc<dyn Bus>,
     open_menu: Option<String>,
+    view_cache: HashMap<String, BuiltView>,
 }
 
 impl Workspace {
@@ -49,6 +53,7 @@ impl Workspace {
             service,
             bus,
             open_menu: None,
+            view_cache: HashMap::new(),
         }
     }
 
@@ -193,9 +198,41 @@ impl Workspace {
         wrapper
     }
 
+    fn ensure_container_views_built(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let regions = [
+            Region::ActivityBar,
+            Region::PrimarySideBar,
+            Region::SecondarySideBar,
+            Region::Panel,
+        ];
+        for region in regions {
+            let container_ids: Vec<String> = self
+                .registry
+                .containers(region)
+                .into_iter()
+                .map(|c| c.id.clone())
+                .collect();
+            for cid in container_ids {
+                let views: Vec<_> = self
+                    .registry
+                    .views(&cid)
+                    .into_iter()
+                    .map(|v| (v.id.clone(), v.build.clone()))
+                    .collect();
+                for (vid, build) in views {
+                    if !self.view_cache.contains_key(&vid) {
+                        let built = build(window, cx);
+                        (built.set_active)(true, cx);
+                        self.view_cache.insert(vid, built);
+                    }
+                }
+            }
+        }
+    }
+
     fn render_container(&self, container: &ViewContainer) -> Div {
         let views = self.registry.views(&container.id);
-        let mut box_el = div().flex().flex_col().gap_1().child(
+        let mut box_el = div().flex().flex_col().gap_1().flex_1().w_full().child(
             div()
                 .text_xs()
                 .text_color(rgb(0x7f849c))
@@ -203,12 +240,16 @@ impl Workspace {
         );
 
         for view in views {
-            box_el = box_el.child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(0x9399b2))
-                    .child(view.title.clone()),
-            );
+            if let Some(built) = self.view_cache.get(&view.id) {
+                box_el = box_el.child(div().flex_1().w_full().child(built.view.clone()));
+            } else {
+                box_el = box_el.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x9399b2))
+                        .child(view.title.clone()),
+                );
+            }
         }
         box_el
     }
@@ -255,7 +296,8 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_container_views_built(window, cx);
         let sizes = &self.layout.region_sizes;
         let border = rgb(0x313244);
 
@@ -403,33 +445,37 @@ pub fn run_window(
     refresh_rx: Receiver<()>,
     path_req_rx: Receiver<String>,
 ) {
-    application().run(move |cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions {
-                    title: Some("vibe-ide".into()),
+    application()
+        .with_assets(gpui_kit_assets::Assets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            let bounds = Bounds::centered(None, size(px(1100.0), px(720.0)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(gpui::TitlebarOptions {
+                        title: Some("vibe-ide".into()),
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            move |window, cx| {
-                cx.new(|cx| {
-                    Workspace::new(
-                        registry,
-                        layout,
-                        service,
-                        bus,
-                        refresh_rx,
-                        path_req_rx,
-                        window,
-                        cx,
-                    )
-                })
-            },
-        )
-        .detach_and_log_err(cx);
-        cx.activate(true);
-    });
+                },
+                move |window, cx| {
+                    let workspace = cx.new(|cx| {
+                        Workspace::new(
+                            registry,
+                            layout,
+                            service,
+                            bus,
+                            refresh_rx,
+                            path_req_rx,
+                            window,
+                            cx,
+                        )
+                    });
+                    cx.new(|cx| Root::new(workspace, window, cx))
+                },
+            )
+            .detach_and_log_err(cx);
+            cx.activate(true);
+        });
 }

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/contracts",
+    "crates/ui_api",
     "crates/main",
     "crates/render",
     "crates/coding",

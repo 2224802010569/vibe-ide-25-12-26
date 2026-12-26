@@ -3,7 +3,8 @@ pub mod window;
 
 use std::sync::Arc;
 
-use contracts::{Bus, EventHandler, LayoutState, Registry, RegistryError};
+use contracts::{Bus, EventHandler};
+use ui_api::{LayoutState, Registry, RegistryError};
 
 /// Registers all use cases in the `render` crate and returns event handlers
 /// plus a closure that runs the UI window loop on the main thread.
