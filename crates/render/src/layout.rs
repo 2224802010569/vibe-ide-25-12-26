@@ -1,40 +1,4 @@
-use std::collections::{HashMap, HashSet};
-
-use crate::registry::{Region, Registry};
-
-/// Persistent sizes for resizable regions in pixels.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegionSizes {
-    pub title_bar_height: i32,
-    pub activity_bar_width: i32,
-    pub primary_sidebar_width: i32,
-    pub secondary_sidebar_width: i32,
-    pub panel_height: i32,
-    pub status_bar_height: i32,
-}
-
-impl Default for RegionSizes {
-    fn default() -> Self {
-        Self {
-            title_bar_height: 30,
-            activity_bar_width: 48,
-            primary_sidebar_width: 220,
-            secondary_sidebar_width: 220,
-            panel_height: 160,
-            status_bar_height: 24,
-        }
-    }
-}
-
-/// Serializable layout state for the 7-region IDE workspace.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LayoutState {
-    pub region_sizes: RegionSizes,
-    pub hidden_regions: HashSet<Region>,
-    pub active_containers: HashMap<Region, String>,
-    pub collapsed_views: HashSet<String>,
-    pub view_locations: HashMap<String, String>,
-}
+use contracts::{LayoutState, Region, Registry};
 
 /// Pixel rectangle for a layout region.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,7 +36,9 @@ pub fn is_region_visible(region: Region, registry: &Registry, layout: &LayoutSta
     if layout.hidden_regions.contains(&region) {
         return false;
     }
-    !registry.items_in_region(region).is_empty() || !registry.containers(region).is_empty()
+    !registry.items_in_region(region).is_empty()
+        || !registry.containers(region).is_empty()
+        || !registry.menus_in_region(region).is_empty()
 }
 
 /// Computes the 7-region layout rectangles for the given window client size.
@@ -143,7 +109,7 @@ fn rect_if(x: i32, y: i32, w: i32, h: i32) -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use crate::registry::{Align, Contribution, ItemDescriptor, ItemKind, Section, Slot};
+    use contracts::{Align, Contribution, ItemDescriptor, ItemKind, Section, Slot};
 
     use super::*;
 

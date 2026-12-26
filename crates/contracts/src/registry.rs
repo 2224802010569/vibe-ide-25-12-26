@@ -44,7 +44,7 @@ pub enum Align {
     End,
 }
 
-/// Target slot for an `ItemDescriptor`.
+/// Target slot for an `ItemDescriptor` or `MenuDescriptor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Slot {
     pub region: Region,
@@ -89,11 +89,34 @@ pub struct ViewDescriptor {
     pub when: fn() -> bool,
 }
 
+/// A top-level dropdown menu button (e.g. `File ▾`) placed in a `Slot`.
+#[derive(Clone)]
+pub struct MenuDescriptor {
+    pub id: String,
+    pub slot: Slot,
+    pub label: String,
+    pub order: i32,
+    pub when: fn() -> bool,
+}
+
+/// A single entry inside a `MenuDescriptor` dropdown.
+#[derive(Clone)]
+pub struct MenuEntryDescriptor {
+    pub id: String,
+    pub menu: String,
+    pub label: String,
+    pub order: i32,
+    pub when: fn() -> bool,
+    pub action_id: String,
+}
+
 /// Contribution registered by feature crates into `Registry`.
 pub enum Contribution {
     Item(ItemDescriptor),
     Container(ViewContainer),
     View(ViewDescriptor),
+    Menu(MenuDescriptor),
+    MenuEntry(MenuEntryDescriptor),
 }
 
 /// Requests sent from feature crates to `render`.
@@ -107,6 +130,7 @@ pub enum RegistryError {
     DuplicateId(String),
     InvalidSlot(String),
     UnknownContainer(String),
+    UnknownMenu(String),
 }
 
 impl fmt::Display for RegistryError {
@@ -115,6 +139,7 @@ impl fmt::Display for RegistryError {
             Self::DuplicateId(id) => write!(f, "duplicate contribution id: {id}"),
             Self::InvalidSlot(msg) => write!(f, "invalid slot: {msg}"),
             Self::UnknownContainer(id) => write!(f, "unknown container: {id}"),
+            Self::UnknownMenu(id) => write!(f, "unknown menu: {id}"),
         }
     }
 }
@@ -128,6 +153,8 @@ pub struct Registry {
     items: Vec<ItemDescriptor>,
     containers: Vec<ViewContainer>,
     views: Vec<ViewDescriptor>,
+    menus: Vec<MenuDescriptor>,
+    menu_entries: Vec<MenuEntryDescriptor>,
 }
 
 impl Registry {
@@ -140,6 +167,8 @@ impl Registry {
             Contribution::Item(item) => self.add_item(item),
             Contribution::Container(container) => self.add_container(container),
             Contribution::View(view) => self.add_view(view),
+            Contribution::Menu(menu) => self.add_menu(menu),
+            Contribution::MenuEntry(entry) => self.add_menu_entry(entry),
         }
     }
 
@@ -149,6 +178,13 @@ impl Registry {
         for view in &self.views {
             if !container_ids.contains(view.container.as_str()) {
                 return Err(RegistryError::UnknownContainer(view.container.clone()));
+            }
+        }
+
+        let menu_ids: HashSet<&str> = self.menus.iter().map(|m| m.id.as_str()).collect();
+        for entry in &self.menu_entries {
+            if !menu_ids.contains(entry.menu.as_str()) {
+                return Err(RegistryError::UnknownMenu(entry.menu.clone()));
             }
         }
         Ok(())
@@ -194,6 +230,26 @@ impl Registry {
         matched
     }
 
+    pub fn menus_in_region(&self, region: Region) -> Vec<&MenuDescriptor> {
+        let mut matched: Vec<&MenuDescriptor> = self
+            .menus
+            .iter()
+            .filter(|m| m.slot.region == region && (m.when)())
+            .collect();
+        matched.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        matched
+    }
+
+    pub fn menu_entries(&self, menu_id: &str) -> Vec<&MenuEntryDescriptor> {
+        let mut matched: Vec<&MenuEntryDescriptor> = self
+            .menu_entries
+            .iter()
+            .filter(|e| e.menu == menu_id && (e.when)())
+            .collect();
+        matched.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
+        matched
+    }
+
     fn claim_id(&mut self, id: &str) -> Result<(), RegistryError> {
         if !self.ids.insert(id.to_string()) {
             return Err(RegistryError::DuplicateId(id.to_string()));
@@ -228,6 +284,24 @@ impl Registry {
     fn add_view(&mut self, view: ViewDescriptor) -> Result<(), RegistryError> {
         self.claim_id(&view.id)?;
         self.views.push(view);
+        Ok(())
+    }
+
+    fn add_menu(&mut self, menu: MenuDescriptor) -> Result<(), RegistryError> {
+        if !is_valid_item_slot(menu.slot) {
+            return Err(RegistryError::InvalidSlot(format!(
+                "menu '{}' cannot target {:?}",
+                menu.id, menu.slot.region
+            )));
+        }
+        self.claim_id(&menu.id)?;
+        self.menus.push(menu);
+        Ok(())
+    }
+
+    fn add_menu_entry(&mut self, entry: MenuEntryDescriptor) -> Result<(), RegistryError> {
+        self.claim_id(&entry.id)?;
+        self.menu_entries.push(entry);
         Ok(())
     }
 }
@@ -292,7 +366,47 @@ mod tests {
     }
 
     #[test]
-    fn validate_rejects_unknown_container() {
+    fn duplicate_menu_entry_id_keeps_first() {
+        let mut reg = Registry::new();
+        let slot = Slot {
+            region: Region::TitleBar,
+            section: Section::Header,
+            align: Align::Start,
+        };
+        reg.add(Contribution::Menu(MenuDescriptor {
+            id: "file".to_string(),
+            slot,
+            label: "File ▾".to_string(),
+            order: 10,
+            when: always,
+        }))
+        .unwrap();
+        reg.add(Contribution::MenuEntry(MenuEntryDescriptor {
+            id: "entry.open".to_string(),
+            menu: "file".to_string(),
+            label: "First Open".to_string(),
+            order: 10,
+            when: always,
+            action_id: "coding.project.open".to_string(),
+        }))
+        .unwrap();
+
+        let err = reg.add(Contribution::MenuEntry(MenuEntryDescriptor {
+            id: "entry.open".to_string(),
+            menu: "file".to_string(),
+            label: "Second Open".to_string(),
+            order: 20,
+            when: always,
+            action_id: "other.open".to_string(),
+        }));
+        assert_eq!(err, Err(RegistryError::DuplicateId("entry.open".to_string())));
+        let entries = reg.menu_entries("file");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].label, "First Open");
+    }
+
+    #[test]
+    fn validate_rejects_unknown_container_and_unknown_menu() {
         let mut reg = Registry::new();
         reg.add(Contribution::View(ViewDescriptor {
             id: "coding.view".to_string(),
@@ -305,6 +419,21 @@ mod tests {
         assert_eq!(
             reg.validate(),
             Err(RegistryError::UnknownContainer("missing.container".to_string()))
+        );
+
+        let mut reg2 = Registry::new();
+        reg2.add(Contribution::MenuEntry(MenuEntryDescriptor {
+            id: "x.export".to_string(),
+            menu: "missing.menu".to_string(),
+            label: "Export".to_string(),
+            order: 10,
+            when: always,
+            action_id: "x.export".to_string(),
+        }))
+        .unwrap();
+        assert_eq!(
+            reg2.validate(),
+            Err(RegistryError::UnknownMenu("missing.menu".to_string()))
         );
     }
 

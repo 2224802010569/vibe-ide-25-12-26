@@ -9,4 +9,5 @@ path = "src/main.rs"
 
 [dependencies]
 coding = { path = "../coding" }
+contracts = { path = "../contracts" }
 render = { path = "../render" }

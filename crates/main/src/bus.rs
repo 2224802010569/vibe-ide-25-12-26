@@ -2,68 +2,12 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
-#[derive(Debug, Clone)]
-pub struct SharedEnvelope {
-    pub id: u64,
-    pub uc_id: String,
-    pub source: String,
-    pub action: String,
-    pub payload: String,
-}
+use contracts::{Bus, Envelope, EventHandler};
 
-impl From<coding::bus::Envelope> for SharedEnvelope {
-    fn from(e: coding::bus::Envelope) -> Self {
-        Self {
-            id: e.id,
-            uc_id: e.uc_id,
-            source: e.source,
-            action: e.action,
-            payload: e.payload,
-        }
-    }
-}
-
-impl From<render::bus::Envelope> for SharedEnvelope {
-    fn from(e: render::bus::Envelope) -> Self {
-        Self {
-            id: e.id,
-            uc_id: e.uc_id,
-            source: e.source,
-            action: e.action,
-            payload: e.payload,
-        }
-    }
-}
-
-impl From<&SharedEnvelope> for coding::bus::Envelope {
-    fn from(e: &SharedEnvelope) -> Self {
-        Self {
-            id: e.id,
-            uc_id: e.uc_id.clone(),
-            source: e.source.clone(),
-            action: e.action.clone(),
-            payload: e.payload.clone(),
-        }
-    }
-}
-
-impl From<&SharedEnvelope> for render::bus::Envelope {
-    fn from(e: &SharedEnvelope) -> Self {
-        Self {
-            id: e.id,
-            uc_id: e.uc_id.clone(),
-            source: e.source.clone(),
-            action: e.action.clone(),
-            payload: e.payload.clone(),
-        }
-    }
-}
-
-/// Central event bus connecting independent module crates.
+/// Central event bus connecting independent module crates via `contracts::Envelope`.
 pub struct EventBus {
-    coding_handlers: RwLock<Vec<coding::EventHandler>>,
-    render_handlers: RwLock<Vec<render::EventHandler>>,
-    queue: Mutex<VecDeque<SharedEnvelope>>,
+    handlers: RwLock<Vec<EventHandler>>,
+    queue: Mutex<VecDeque<Envelope>>,
     dispatching: AtomicBool,
 }
 
@@ -76,78 +20,64 @@ impl Default for EventBus {
 impl EventBus {
     pub fn new() -> Self {
         Self {
-            coding_handlers: RwLock::new(Vec::new()),
-            render_handlers: RwLock::new(Vec::new()),
+            handlers: RwLock::new(Vec::new()),
             queue: Mutex::new(VecDeque::new()),
             dispatching: AtomicBool::new(false),
         }
     }
 
-    pub fn add_coding_handlers(&self, handlers: Vec<coding::EventHandler>) {
-        if let Ok(mut guard) = self.coding_handlers.write() {
+    pub fn add_handlers(&self, handlers: Vec<EventHandler>) {
+        if let Ok(mut guard) = self.handlers.write() {
             guard.extend(handlers);
         }
     }
 
-    pub fn add_render_handlers(&self, handlers: Vec<render::EventHandler>) {
-        if let Ok(mut guard) = self.render_handlers.write() {
-            guard.extend(handlers);
+    fn dispatch_one(&self, event: &Envelope) {
+        if let Ok(handlers) = self.handlers.read() {
+            for handler in handlers.iter() {
+                handler(event);
+            }
         }
     }
 
-    pub fn publish_shared(&self, event: SharedEnvelope) {
+    fn pop_next(&self) -> Option<Envelope> {
+        let mut queue = self.queue.lock().ok()?;
+        let next = queue.pop_front();
+        if next.is_none() {
+            self.dispatching.store(false, Ordering::Release);
+        }
+        next
+    }
+}
+
+impl Bus for EventBus {
+    fn publish(&self, event: Envelope) {
         if let Ok(mut queue) = self.queue.lock() {
             queue.push_back(event);
         }
 
-        if self
-            .dispatching
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            return;
-        }
-
         loop {
-            let next = match self.queue.lock() {
-                Ok(mut queue) => queue.pop_front(),
-                Err(_) => None,
-            };
+            if self
+                .dispatching
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
+                return;
+            }
 
-            let Some(ev) = next else {
-                self.dispatching.store(false, Ordering::Release);
-                break;
-            };
+            while let Some(ev) = self.pop_next() {
+                self.dispatch_one(&ev);
+            }
 
-            self.dispatch_one(&ev);
-        }
-    }
-
-    fn dispatch_one(&self, event: &SharedEnvelope) {
-        let coding_ev = coding::bus::Envelope::from(event);
-        if let Ok(handlers) = self.coding_handlers.read() {
-            for handler in handlers.iter() {
-                handler(&coding_ev);
+            // Re-check queue in case another thread pushed right before dispatching cleared.
+            let has_more = self
+                .queue
+                .lock()
+                .map(|q| !q.is_empty())
+                .unwrap_or(false);
+            if !has_more {
+                return;
             }
         }
-
-        let render_ev = render::bus::Envelope::from(event);
-        if let Ok(handlers) = self.render_handlers.read() {
-            for handler in handlers.iter() {
-                handler(&render_ev);
-            }
-        }
-    }
-}
-
-impl coding::bus::Bus for EventBus {
-    fn publish(&self, event: coding::bus::Envelope) {
-        self.publish_shared(event.into());
-    }
-}
-
-impl render::bus::Bus for EventBus {
-    fn publish(&self, event: render::bus::Envelope) {
-        self.publish_shared(event.into());
     }
 }

@@ -4,5 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+async-channel = "2.5.0"
+contracts = { path = "../contracts" }
 gpui = "0.3.0"
 gpui_platform = "0.3.0"

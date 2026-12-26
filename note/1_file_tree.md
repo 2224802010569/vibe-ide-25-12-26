@@ -13,8 +13,6 @@ ide/
     ├── main/                  # mở app, layout, chạy event bus, khởi tạo module
     ├── contracts/             # kiểu dùng chung giữa các crate
     │
-    ├── project/               # Dự án
-    │   └── src/{open, file_tree}/
     ├── uc/                    # Use Case của người dùng, giữ luồng chính
     │   └── src/{create, draft, approve, progress}/
     ├── agent/                 # Agent

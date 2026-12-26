@@ -2,8 +2,8 @@ mod bus;
 
 use std::sync::Arc;
 
-use bus::{EventBus, SharedEnvelope};
-use render::Registry;
+use bus::EventBus;
+use contracts::{ACTION_APP_STARTED, Bus, Envelope, Registry};
 
 fn main() {
     let bus = Arc::new(EventBus::new());
@@ -23,14 +23,14 @@ fn main() {
         }
     };
 
-    bus.add_coding_handlers(coding_handlers);
-    bus.add_render_handlers(render_handlers);
+    bus.add_handlers(coding_handlers);
+    bus.add_handlers(render_handlers);
 
-    bus.publish_shared(SharedEnvelope {
+    bus.publish(Envelope {
         id: 0,
         uc_id: "app.boot".to_string(),
         source: "main".to_string(),
-        action: "app.started".to_string(),
+        action: ACTION_APP_STARTED.to_string(),
         payload: String::new(),
     });
 

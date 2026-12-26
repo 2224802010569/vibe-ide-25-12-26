@@ -1,18 +1,9 @@
-pub mod bus;
 pub mod layout;
-pub mod registry;
 pub mod window;
 
 use std::sync::Arc;
 
-use bus::{Bus, Envelope};
-pub use layout::{LayoutState, RegionSizes};
-pub use registry::{
-    Align, Contribution, ItemDescriptor, ItemKind, Region, Registry, RegistryError, Section, Slot,
-    UiRequest, ViewContainer, ViewDescriptor,
-};
-
-pub type EventHandler = Box<dyn Fn(&Envelope) + Send + Sync>;
+use contracts::{Bus, EventHandler, LayoutState, Registry, RegistryError};
 
 /// Registers all use cases in the `render` crate and returns event handlers
 /// plus a closure that runs the UI window loop on the main thread.
@@ -21,7 +12,7 @@ pub fn register(bus: Arc<dyn Bus>) -> (Vec<EventHandler>, Box<dyn FnOnce()>) {
     (vec![handler], run_ui)
 }
 
-/// Validates `registry` and opens the 7-region workspace
+/// Validates `registry` and opens the 7-region workspace per `note/2_render.md`.
 pub fn open_workspace(
     registry: Registry,
     layout: Option<LayoutState>,

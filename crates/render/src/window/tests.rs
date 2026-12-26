@@ -1,9 +1,10 @@
 use std::sync::{Arc, Mutex};
 
-use crate::bus::{Bus, Envelope};
+use contracts::{
+    ACTION_CODING_LINE_SHOWN, ACTION_RENDER_BUTTON_CLICKED, Bus, Envelope,
+};
 
 use super::contract::{Command, Event};
-use super::events::{CODING_LINE_SHOWN, RENDER_BUTTON_CLICKED};
 use super::register;
 use super::service::WindowService;
 
@@ -94,8 +95,8 @@ fn unknown_bus_action_does_not_publish() {
     let bus = Arc::new(FakeBus::new());
     let (handler, _run_ui) = register(bus.clone());
 
-    handler(&make_envelope(CODING_LINE_SHOWN, "Za Wārudo! Toki yo tomare!"));
-    handler(&make_envelope(RENDER_BUTTON_CLICKED, "ignored"));
+    handler(&make_envelope(ACTION_CODING_LINE_SHOWN, "Za Wārudo! Toki yo tomare!"));
+    handler(&make_envelope(ACTION_RENDER_BUTTON_CLICKED, "ignored"));
 
     assert!(bus.take_all().is_empty());
 }

@@ -1,19 +1,17 @@
-pub mod bus;
+pub mod project;
 pub mod show_line;
 
 use std::sync::Arc;
 
-use bus::{Bus, Envelope};
-use render::{Registry, RegistryError};
-
-pub type EventHandler = Box<dyn Fn(&Envelope) + Send + Sync>;
+use contracts::{Bus, EventHandler, Registry, RegistryError};
 
 /// Registers all UI contributions from `coding` into the shared `Registry`.
 pub fn register_ui(registry: &mut Registry) -> Result<(), RegistryError> {
+    project::register_ui(registry)?;
     show_line::register_ui(registry)
 }
 
 /// Registers all use cases in the `coding` crate and returns their event handlers.
 pub fn register(bus: Arc<dyn Bus>) -> Vec<EventHandler> {
-    vec![show_line::register(bus)]
+    vec![project::register(bus.clone()), show_line::register(bus)]
 }
