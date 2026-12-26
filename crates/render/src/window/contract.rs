@@ -12,7 +12,7 @@ pub struct ButtonSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     SetButton { id: String, label: String },
-    SetLine { line: String },
+    AppendLine { line: String },
     ClickButton,
 }
 
@@ -21,7 +21,7 @@ pub enum Command {
 pub enum Event {
     StateUpdated {
         button: Option<ButtonSpec>,
-        line: Option<String>,
+        lines: Vec<String>,
     },
     ButtonClicked {
         button_id: String,

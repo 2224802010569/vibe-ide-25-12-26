@@ -1,42 +1,53 @@
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::layout::LayoutState;
+use crate::registry::Registry;
+
 use super::contract::ButtonSpec;
 
 #[derive(Default)]
 pub struct RenderViewState {
     pub button: Option<ButtonSpec>,
-    pub line: Option<String>,
+    pub lines: Vec<String>,
 }
 
 /// Shared handle between the event bus and the Win32 window.
 pub struct WindowBridge {
     state: Mutex<RenderViewState>,
+    registry: Registry,
+    layout: LayoutState,
     hwnd: AtomicIsize,
     on_click: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl WindowBridge {
-    pub fn new(on_click: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub fn new(
+        registry: Registry,
+        layout: LayoutState,
+        on_click: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         Self {
             state: Mutex::new(RenderViewState::default()),
+            registry,
+            layout,
             hwnd: AtomicIsize::new(0),
             on_click,
         }
     }
 
-    pub fn update(&self, button: Option<ButtonSpec>, line: Option<String>) {
+    pub fn update(&self, button: Option<ButtonSpec>, lines: Vec<String>) {
         if let Ok(mut guard) = self.state.lock() {
             guard.button = button;
-            guard.line = line;
+            guard.lines = lines;
         }
         self.notify_window();
     }
 
-    fn snapshot(&self) -> (Option<ButtonSpec>, Option<String>) {
+    fn snapshot(&self) -> (Option<ButtonSpec>, Vec<String>) {
         match self.state.lock() {
-            Ok(guard) => (guard.button.clone(), guard.line.clone()),
-            Err(_) => (None, None),
+            Ok(guard) => (guard.button.clone(), guard.lines.clone()),
+            Err(_) => (None, Vec::new()),
         }
     }
 
@@ -88,7 +99,13 @@ mod win32 {
     const WS_OVERLAPPEDWINDOW: DWORD = 0x00CF_0000;
     const WS_VISIBLE: DWORD = 0x1000_0000;
     const WS_CHILD: DWORD = 0x4000_0000;
+    const WS_VSCROLL: DWORD = 0x0020_0000;
+    const WS_BORDER: DWORD = 0x0080_0000;
     const BS_PUSHBUTTON: DWORD = 0x0000_0000;
+    const SS_ETCHEDVERT: DWORD = 0x0000_0011;
+    const ES_MULTILINE: DWORD = 0x0004;
+    const ES_AUTOVSCROLL: DWORD = 0x0040;
+    const ES_READONLY: DWORD = 0x0800;
     const CW_USEDEFAULT: i32 = -0x8000_0000;
     const COLOR_WINDOW: usize = 5;
     const DEFAULT_GUI_FONT: i32 = 17;
@@ -98,13 +115,23 @@ mod win32 {
 
     const WM_CREATE: UINT = 0x0001;
     const WM_DESTROY: UINT = 0x0002;
+    const WM_SIZE: UINT = 0x0005;
     const WM_SETFONT: UINT = 0x0030;
     const WM_COMMAND: UINT = 0x0111;
     pub const WM_APP_SYNC: UINT = 0x8001;
     const BN_CLICKED: u16 = 0;
 
-    const BTN_CTRL_ID: usize = 1001;
-    const LABEL_CTRL_ID: usize = 1002;
+    const SIDEBAR_HEADER_ID: usize = 1001;
+    const BTN_CTRL_ID: usize = 1002;
+    const DIVIDER_ID: usize = 1003;
+    const EDITOR_HEADER_ID: usize = 1004;
+    const EDITOR_CTRL_ID: usize = 1005;
+
+    const DIVIDER_WIDTH: i32 = 2;
+    const HEADER_HEIGHT: i32 = 20;
+    const PADDING: i32 = 12;
+    const GAP: i32 = 8;
+    const BTN_HEIGHT: i32 = 34;
 
     #[repr(C)]
     struct WNDCLASSEXW {
@@ -136,6 +163,14 @@ mod win32 {
         lpsz_name: *const u16,
         lpsz_class: *const u16,
         dw_ex_style: DWORD,
+    }
+
+    #[repr(C)]
+    struct RECT {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
     }
 
     #[repr(C)]
@@ -198,6 +233,15 @@ mod win32 {
         fn GetDlgItem(h_dlg: HWND, n_id_dlg_item: i32) -> HWND;
         fn SetWindowLongPtrW(hwnd: HWND, n_index: i32, dw_new_long: isize) -> isize;
         fn GetWindowLongPtrW(hwnd: HWND, n_index: i32) -> isize;
+        fn MoveWindow(
+            hwnd: HWND,
+            x: i32,
+            y: i32,
+            n_width: i32,
+            n_height: i32,
+            b_repaint: BOOL,
+        ) -> BOOL;
+        fn GetClientRect(hwnd: HWND, lp_rect: *mut RECT) -> BOOL;
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -242,8 +286,8 @@ mod win32 {
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
-                460,
-                220,
+                900,
+                600,
                 ptr::null_mut(),
                 ptr::null_mut(),
                 h_instance,
@@ -256,6 +300,10 @@ mod win32 {
             }
 
             bridge.hwnd.store(hwnd as isize, Ordering::Release);
+            let mut rect = std::mem::zeroed::<RECT>();
+            if GetClientRect(hwnd, &mut rect) != 0 {
+                layout_controls(hwnd, rect.right - rect.left, rect.bottom - rect.top, &bridge);
+            }
             sync_controls(hwnd, &bridge);
 
             let mut msg = std::mem::zeroed::<MSG>();
@@ -272,55 +320,136 @@ mod win32 {
         }
     }
 
-    unsafe fn create_controls(hwnd: HWND, h_instance: HINSTANCE) {
-        let btn_class = to_wide("BUTTON");
-        let empty = to_wide("");
-        let static_class = to_wide("STATIC");
-        let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
-
-        let btn = unsafe {
+    unsafe fn create_child_control(
+        parent: HWND,
+        h_instance: HINSTANCE,
+        class_name: &str,
+        text: &str,
+        style: DWORD,
+        ctrl_id: usize,
+        font: HGDIOBJ,
+    ) {
+        let class_wide = to_wide(class_name);
+        let text_wide = to_wide(text);
+        let ctrl = unsafe {
             CreateWindowExW(
                 0,
-                btn_class.as_ptr(),
-                empty.as_ptr(),
-                WS_CHILD | BS_PUSHBUTTON,
-                32,
-                32,
-                160,
-                36,
-                hwnd,
-                BTN_CTRL_ID as HMENU,
+                class_wide.as_ptr(),
+                text_wide.as_ptr(),
+                WS_CHILD | style,
+                0,
+                0,
+                0,
+                0,
+                parent,
+                ctrl_id as HMENU,
                 h_instance,
                 ptr::null_mut(),
             )
         };
-        if !btn.is_null() {
-            unsafe { SendMessageW(btn, WM_SETFONT, font as WPARAM, 1) };
+        if !ctrl.is_null() {
+            unsafe { SendMessageW(ctrl, WM_SETFONT, font as WPARAM, 1) };
+        }
+    }
+
+    unsafe fn create_controls(hwnd: HWND, h_instance: HINSTANCE) {
+        let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) };
+        unsafe {
+            create_child_control(
+                hwnd,
+                h_instance,
+                "STATIC",
+                "PrimarySideBar",
+                WS_VISIBLE,
+                SIDEBAR_HEADER_ID,
+                font,
+            );
+            create_child_control(
+                hwnd,
+                h_instance,
+                "BUTTON",
+                "",
+                BS_PUSHBUTTON,
+                BTN_CTRL_ID,
+                font,
+            );
+            create_child_control(
+                hwnd,
+                h_instance,
+                "STATIC",
+                "",
+                WS_VISIBLE | SS_ETCHEDVERT,
+                DIVIDER_ID,
+                font,
+            );
+            create_child_control(
+                hwnd,
+                h_instance,
+                "STATIC",
+                "EditorArea",
+                WS_VISIBLE,
+                EDITOR_HEADER_ID,
+                font,
+            );
+            create_child_control(
+                hwnd,
+                h_instance,
+                "EDIT",
+                "",
+                WS_VISIBLE | WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
+                EDITOR_CTRL_ID,
+                font,
+            );
+        }
+    }
+
+    unsafe fn move_ctrl(hwnd: HWND, ctrl_id: usize, x: i32, y: i32, w: i32, h: i32) {
+        let child = unsafe { GetDlgItem(hwnd, ctrl_id as i32) };
+        if !child.is_null() {
+            unsafe { MoveWindow(child, x, y, w.max(0), h.max(0), 1) };
+        }
+    }
+
+    unsafe fn set_ctrl_visible(hwnd: HWND, ctrl_id: usize, visible: bool) {
+        let child = unsafe { GetDlgItem(hwnd, ctrl_id as i32) };
+        if !child.is_null() {
+            let cmd = if visible { SW_SHOW } else { SW_HIDE };
+            unsafe { ShowWindow(child, cmd) };
+        }
+    }
+
+    unsafe fn layout_controls(hwnd: HWND, width: i32, height: i32, bridge: &WindowBridge) {
+        let rects = crate::layout::compute_rects(width, height, &bridge.registry, &bridge.layout);
+        let sidebar = rects.primary_sidebar;
+        let show_sidebar = sidebar.is_visible();
+
+        unsafe {
+            set_ctrl_visible(hwnd, SIDEBAR_HEADER_ID, show_sidebar);
+            set_ctrl_visible(hwnd, DIVIDER_ID, show_sidebar);
         }
 
-        let label = unsafe {
-            CreateWindowExW(
-                0,
-                static_class.as_ptr(),
-                empty.as_ptr(),
-                WS_CHILD | WS_VISIBLE,
-                32,
-                92,
-                380,
-                36,
-                hwnd,
-                LABEL_CTRL_ID as HMENU,
-                h_instance,
-                ptr::null_mut(),
-            )
-        };
-        if !label.is_null() {
-            unsafe { SendMessageW(label, WM_SETFONT, font as WPARAM, 1) };
+        if show_sidebar {
+            let sb_w = (sidebar.w - 2 * PADDING).max(0);
+            let sb_btn_y = sidebar.y + PADDING + HEADER_HEIGHT + GAP;
+            unsafe {
+                move_ctrl(hwnd, SIDEBAR_HEADER_ID, sidebar.x + PADDING, sidebar.y + PADDING, sb_w, HEADER_HEIGHT);
+                move_ctrl(hwnd, BTN_CTRL_ID, sidebar.x + PADDING, sb_btn_y, sb_w, BTN_HEIGHT);
+                move_ctrl(hwnd, DIVIDER_ID, sidebar.x + sidebar.w - DIVIDER_WIDTH, sidebar.y, DIVIDER_WIDTH, sidebar.h);
+            }
+        }
+
+        let ed = rects.editor_area;
+        let ed_w = (ed.w - 2 * PADDING).max(0);
+        let ed_content_y = ed.y + PADDING + HEADER_HEIGHT + GAP;
+        let ed_h = (ed.h - PADDING - HEADER_HEIGHT - GAP - PADDING).max(0);
+        unsafe {
+            move_ctrl(hwnd, EDITOR_HEADER_ID, ed.x + PADDING, ed.y + PADDING, ed_w, HEADER_HEIGHT);
+            move_ctrl(hwnd, EDITOR_CTRL_ID, ed.x + PADDING, ed_content_y, ed_w, ed_h);
         }
     }
 
     unsafe fn sync_controls(hwnd: HWND, bridge: &WindowBridge) {
-        let (button, line) = bridge.snapshot();
+        let (button, lines) = bridge.snapshot();
         let btn_hwnd = unsafe { GetDlgItem(hwnd, BTN_CTRL_ID as i32) };
         if !btn_hwnd.is_null() {
             match button {
@@ -337,11 +466,11 @@ mod win32 {
             }
         }
 
-        let label_hwnd = unsafe { GetDlgItem(hwnd, LABEL_CTRL_ID as i32) };
-        if !label_hwnd.is_null() {
-            let text = line.unwrap_or_default();
+        let editor_hwnd = unsafe { GetDlgItem(hwnd, EDITOR_CTRL_ID as i32) };
+        if !editor_hwnd.is_null() {
+            let text = lines.join("\r\n");
             let wide = to_wide(&text);
-            unsafe { SetWindowTextW(label_hwnd, wide.as_ptr()) };
+            unsafe { SetWindowTextW(editor_hwnd, wide.as_ptr()) };
         }
     }
 
@@ -357,6 +486,16 @@ mod win32 {
                 unsafe {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lp_create_params as isize);
                     create_controls(hwnd, cs.h_instance);
+                }
+                0
+            }
+            WM_SIZE => {
+                let width = (l_param & 0xFFFF) as i16 as i32;
+                let height = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+                if ptr != 0 {
+                    let ctx = unsafe { &*(ptr as *const WindowContext) };
+                    unsafe { layout_controls(hwnd, width, height, &ctx.bridge) };
                 }
                 0
             }

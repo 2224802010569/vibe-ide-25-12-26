@@ -1,9 +1,54 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use render::{
+    Align, Contribution, ItemDescriptor, ItemKind, Region, Registry, RegistryError, Section, Slot,
+    ViewContainer, ViewDescriptor,
+};
+
 use crate::bus::Envelope;
 
-use super::contract::{Command, Event, SOURCE, UC_ID};
+use super::contract::{BUTTON_ID, BUTTON_LABEL, Command, Event, SOURCE, UC_ID};
 use super::service::ShowLineService;
+
+fn always() -> bool {
+    true
+}
+
+/// Registers `show_line` container, view, and PrimarySideBar top button into `Registry`.
+pub fn register_ui(registry: &mut Registry) -> Result<(), RegistryError> {
+    registry.add(Contribution::Container(ViewContainer {
+        id: "coding.sidebar".to_string(),
+        title: "Coding".to_string(),
+        location: Region::PrimarySideBar,
+        order: 10,
+        when: always,
+    }))?;
+
+    registry.add(Contribution::View(ViewDescriptor {
+        id: "coding.show_line.view".to_string(),
+        container: "coding.sidebar".to_string(),
+        title: "Show Line".to_string(),
+        order: 10,
+        when: always,
+    }))?;
+
+    registry.add(Contribution::Item(ItemDescriptor {
+        id: "coding.show_line.za_warudo_btn".to_string(),
+        slot: Slot {
+            region: Region::PrimarySideBar,
+            section: Section::Header,
+            align: Align::Start,
+        },
+        order: 10,
+        when: always,
+        kind: ItemKind::Button {
+            action_id: BUTTON_ID.to_string(),
+            label: BUTTON_LABEL.to_string(),
+        },
+    }))?;
+
+    Ok(())
+}
 
 pub const APP_STARTED: &str = "app.started";
 pub const RENDER_BUTTON_CLICKED: &str = "render.button_clicked";

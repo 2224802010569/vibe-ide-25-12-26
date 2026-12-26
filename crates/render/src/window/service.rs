@@ -4,7 +4,7 @@ use super::contract::{ButtonSpec, Command, Event};
 #[derive(Default)]
 pub struct WindowService {
     button: Option<ButtonSpec>,
-    line: Option<String>,
+    lines: Vec<String>,
 }
 
 impl WindowService {
@@ -16,8 +16,8 @@ impl WindowService {
         self.button.as_ref()
     }
 
-    pub fn line(&self) -> Option<&str> {
-        self.line.as_deref()
+    pub fn lines(&self) -> &[String] {
+        &self.lines
     }
 
     pub fn handle(&mut self, command: Command) -> Event {
@@ -26,14 +26,14 @@ impl WindowService {
                 self.button = Some(ButtonSpec { id, label });
                 Event::StateUpdated {
                     button: self.button.clone(),
-                    line: self.line.clone(),
+                    lines: self.lines.clone(),
                 }
             }
-            Command::SetLine { line } => {
-                self.line = Some(line);
+            Command::AppendLine { line } => {
+                self.lines.push(line);
                 Event::StateUpdated {
                     button: self.button.clone(),
-                    line: self.line.clone(),
+                    lines: self.lines.clone(),
                 }
             }
             Command::ClickButton => match &self.button {

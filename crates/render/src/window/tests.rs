@@ -58,10 +58,17 @@ fn service_stores_button_and_line_and_emits_click() {
         }
     );
 
-    let line = service.handle(Command::SetLine {
+    let line = service.handle(Command::AppendLine {
         line: "Za Wārudo! Toki yo tomare!".to_string(),
     });
-    assert!(matches!(line, Event::StateUpdated { line: Some(_), .. }));
+    assert!(matches!(line, Event::StateUpdated { lines, .. } if lines == ["Za Wārudo! Toki yo tomare!"]));
+
+    let line2 = service.handle(Command::AppendLine {
+        line: "Second line".to_string(),
+    });
+    assert!(
+        matches!(line2, Event::StateUpdated { lines, .. } if lines == ["Za Wārudo! Toki yo tomare!", "Second line"])
+    );
 }
 
 #[test]

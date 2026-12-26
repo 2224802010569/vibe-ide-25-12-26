@@ -2,6 +2,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::bus::{Bus, Envelope};
+use crate::layout::LayoutState;
+use crate::registry::{ItemKind, Region, Registry};
 
 use super::contract::{Command, Event, SOURCE, UC_ID};
 use super::service::WindowService;
@@ -25,7 +27,7 @@ fn apply_command(
     };
 
     match event {
-        Event::StateUpdated { button, line } => bridge.update(button, line),
+        Event::StateUpdated { button, lines } => bridge.update(button, lines),
         Event::ButtonClicked { button_id } => {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
             bus.publish(Envelope {
@@ -42,24 +44,41 @@ fn apply_command(
 
 /// Wires the `window` use case to the event bus and returns the UI runner.
 pub fn wire(bus: Arc<dyn Bus>) -> (Box<dyn Fn(&Envelope) + Send + Sync>, Box<dyn FnOnce()>) {
-    let service = Arc::new(Mutex::new(WindowService::new()));
+    wire_with_registry(Registry::new(), LayoutState::default(), bus)
+}
+
+/// Wires the `window` use case with a validated `Registry` and `LayoutState`.
+pub fn wire_with_registry(
+    registry: Registry,
+    layout: LayoutState,
+    bus: Arc<dyn Bus>,
+) -> (Box<dyn Fn(&Envelope) + Send + Sync>, Box<dyn FnOnce()>) {
+    let mut initial_service = WindowService::new();
+    seed_sidebar_button(&registry, &mut initial_service);
+
+    let service = Arc::new(Mutex::new(initial_service));
     let service_for_click = service.clone();
     let bus_for_click = bus.clone();
 
     let bridge_holder: Arc<Mutex<Option<Arc<WindowBridge>>>> = Arc::new(Mutex::new(None));
     let bridge_for_click = bridge_holder.clone();
 
-    let bridge = Arc::new(WindowBridge::new(Arc::new(move || {
-        if let Ok(guard) = bridge_for_click.lock()
-            && let Some(b) = guard.as_ref()
-        {
-            apply_command(&service_for_click, b, &*bus_for_click, Command::ClickButton);
-        }
-    })));
+    let bridge = Arc::new(WindowBridge::new(
+        registry,
+        layout,
+        Arc::new(move || {
+            if let Ok(guard) = bridge_for_click.lock()
+                && let Some(b) = guard.as_ref()
+            {
+                apply_command(&service_for_click, b, &*bus_for_click, Command::ClickButton);
+            }
+        }),
+    ));
 
     if let Ok(mut guard) = bridge_holder.lock() {
         *guard = Some(bridge.clone());
     }
+    sync_initial_state(&service, &bridge);
 
     let bridge_for_bus = bridge.clone();
     let handler = Box::new(move |envelope: &Envelope| {
@@ -73,7 +92,7 @@ pub fn wire(bus: Arc<dyn Bus>) -> (Box<dyn Fn(&Envelope) + Send + Sync>, Box<dyn
                     label: label.to_string(),
                 }
             }
-            CODING_LINE_SHOWN => Command::SetLine {
+            CODING_LINE_SHOWN => Command::AppendLine {
                 line: envelope.payload.clone(),
             },
             _ => return,
@@ -83,4 +102,22 @@ pub fn wire(bus: Arc<dyn Bus>) -> (Box<dyn Fn(&Envelope) + Send + Sync>, Box<dyn
 
     let run_ui = Box::new(move || run_window(bridge));
     (handler, run_ui)
+}
+
+fn seed_sidebar_button(registry: &Registry, service: &mut WindowService) {
+    for item in registry.items_in_region(Region::PrimarySideBar) {
+        if let ItemKind::Button { action_id, label } = &item.kind {
+            service.handle(Command::SetButton {
+                id: action_id.clone(),
+                label: label.clone(),
+            });
+            break;
+        }
+    }
+}
+
+fn sync_initial_state(service: &Mutex<WindowService>, bridge: &WindowBridge) {
+    if let Ok(guard) = service.lock() {
+        bridge.update(guard.button().cloned(), guard.lines().to_vec());
+    }
 }
