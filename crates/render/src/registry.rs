@@ -13,6 +13,20 @@ pub enum Region {
     StatusBar,
 }
 
+impl Region {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::TitleBar => "TitleBar",
+            Self::ActivityBar => "ActivityBar",
+            Self::PrimarySideBar => "PrimarySideBar",
+            Self::SecondarySideBar => "SecondarySideBar",
+            Self::EditorArea => "EditorArea",
+            Self::Panel => "Panel",
+            Self::StatusBar => "StatusBar",
+        }
+    }
+}
+
 /// Section within a region slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
